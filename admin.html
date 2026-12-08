@@ -1696,6 +1696,23 @@ function searchPhoneMatches(value,query){
   const phone=normalizeSearchPhone(value);
   return phone.includes(q)||cleanPhoneDigitsFull(value).includes(cleanPhoneDigitsFull(query));
 }
+function customerDisplayPhone(value){
+  const raw=String(value||'').trim();
+  if(!raw||/^(manual:|calendar-|naver-reservation-|staff_|system:)/i.test(raw))return'';
+  return cleanPhoneDigitsFull(raw).length>=8?raw:'';
+}
+function customerSearchScore(customer,query){
+  const q=normalizeSearchText(query);
+  const name=normalizeSearchText(customer?.name);
+  const initials=hangulInitials(name);
+  const phone=normalizeSearchPhone(customer?.phone);
+  const phoneQuery=normalizeSearchPhone(query);
+  if((name&&name===q)||(phoneQuery&&phone===phoneQuery))return 0;
+  if(name&&name.startsWith(q))return 1;
+  if(/^[ㄱ-ㅎ]+$/.test(q)&&initials.startsWith(q))return 2;
+  if(phoneQuery&&phone.startsWith(phoneQuery))return 2;
+  return 3;
+}
 const LEGACY_LOCAL_BLOCK_PREFIX='LEGACY_LOCAL_BLOCK_ID:';
 function legacyLocalBlockMarker(id){return `${LEGACY_LOCAL_BLOCK_PREFIX}${String(id||'')}`;}
 function normalizeCustomerPhone(raw,name='manual'){
@@ -3540,9 +3557,10 @@ function S2Customer({draft,set,onNext,onBack,onClose,customers}){
   },[]);
   const matches=useMemo(()=>{
     if(!q)return[];
-    return customers.filter(c=>{
-      return searchTextMatches(c.name,q)||searchPhoneMatches(c.phone,q);
-    }).slice(0,6);
+    return customers
+      .filter(c=>searchTextMatches(c.name,q)||searchPhoneMatches(c.phone,q))
+      .sort((a,b)=>customerSearchScore(a,q)-customerSearchScore(b,q)||(Number(b.visits)||0)-(Number(a.visits)||0)||String(a.name||'').localeCompare(String(b.name||''),'ko'))
+      .slice(0,6);
   },[q,customers]);
   const viewportH=viewportFrame.height||(typeof window!=='undefined'?window.innerHeight:640)||640;
   const dockMaxHeight=Math.max(190,Math.min(330,Math.round(viewportH-24)));
@@ -3603,7 +3621,7 @@ function S2Customer({draft,set,onNext,onBack,onClose,customers}){
   };
   const handleKeyDown=(e)=>{
     if(e.key==='Enter'){
-      if(showAutocomplete&&matches.length>0&&focusedIndex>=0){e.preventDefault();pickCustomer(matches[focusedIndex]);}
+      if(showAutocomplete&&matches.length>0){e.preventDefault();pickCustomer(matches[focusedIndex>=0?focusedIndex:0]);}
       else if(dockSearchOpen){dockInputRef.current?.blur?.();}
       return;
     }
@@ -3640,7 +3658,7 @@ function S2Customer({draft,set,onNext,onBack,onClose,customers}){
       <div style={{width:32,height:32,borderRadius:'50%',background:colorPalette(m.color).fill,color:colorPalette(m.color).ink,display:'flex',alignItems:'center',justifyContent:'center',fontSize:13,fontWeight:900,flexShrink:0}}>{m.name?.[0]||'?'}</div>
       <div style={{flex:1,minWidth:0}}>
         <div className="nui-card-text" style={{fontSize:14,fontWeight:800,color:T.ink}}>{m.name}</div>
-        <div className="nui-card-text" style={{fontSize:11,color:T.ink2,marginTop:1}}>{m.phone||'연락처 없음'} · 방문 {m.visits||0}회</div>
+        <div className="nui-card-text" style={{fontSize:11,color:T.ink2,marginTop:1}}>{customerDisplayPhone(m.phone)||'연락처 없음'} · 방문 {m.visits||0}회</div>
         {m.memo&&<div className="nui-card-text" style={{fontSize:10,color:T.ink3,marginTop:2}}>메모: {m.memo}</div>}
       </div>
     </button>
@@ -3648,7 +3666,7 @@ function S2Customer({draft,set,onNext,onBack,onClose,customers}){
   const dockPanel=<div onPointerDown={e=>e.stopPropagation()} style={{position:'fixed',left:12,right:12,bottom:dockBottom,zIndex:80,background:T.surface,border:`1px solid ${T.line}`,borderRadius:22,boxShadow:'0 18px 55px rgba(0,0,0,.24)',padding:10,maxHeight:dockMaxHeight,display:'flex',flexDirection:'column',gap:8,overflow:'hidden'}}>
     <div style={{height:50,display:'flex',alignItems:'center',gap:10,padding:'0 12px',borderRadius:16,border:`1.5px solid ${T.ink}`,background:T.surface,flexShrink:0}}>
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={T.ink3} strokeWidth="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-      <input ref={dockInputRef} type="search" enterKeyHint="search" autoCapitalize="off" value={draft.name} onChange={handleInputChange} onKeyDown={handleKeyDown} placeholder="이름 또는 전화번호" autoComplete="off" style={{flex:1,border:'none',outline:'none',background:'transparent',fontSize:17,color:T.ink,fontWeight:800,minWidth:0}}/>
+      <input ref={dockInputRef} type="text" inputMode="search" enterKeyHint="search" autoCapitalize="off" value={draft.name} onChange={handleInputChange} onKeyDown={handleKeyDown} placeholder="이름 또는 전화번호" autoComplete="off" style={{flex:1,border:'none',outline:'none',background:'transparent',fontSize:17,color:T.ink,fontWeight:800,minWidth:0}}/>
       {draft.name&&<button type="button" onPointerDown={e=>e.preventDefault()} onClick={clearCustomerSearch} style={{width:28,height:28,borderRadius:'50%',border:'none',background:T.line,color:T.ink2,fontSize:13,fontWeight:900,display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>×</button>}
       <button type="button" onPointerDown={e=>e.preventDefault()} onClick={closeSearchDock} aria-label="검색 닫기" style={{width:34,height:34,borderRadius:'50%',border:'none',background:T.ink,color:'#fff',fontSize:18,fontWeight:900,display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>✓</button>
     </div>
@@ -3671,18 +3689,15 @@ function S2Customer({draft,set,onNext,onBack,onClose,customers}){
           onPointerDown={dockSearchEnabled?e=>{e.preventDefault();openSearchDock();}:undefined}
           style={{height:52,display:'flex',alignItems:'center',gap:10,padding:'0 14px',borderRadius:14,border:`1.5px solid ${draft.name?T.ink:T.line}`,background:T.surface}}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={T.ink3} strokeWidth="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          <input ref={inputRef} readOnly={dockSearchEnabled} type="search" enterKeyHint="search" autoCapitalize="off" value={draft.name} onChange={handleInputChange} onKeyDown={handleKeyDown} onFocus={()=>dockSearchEnabled?openSearchDock():(q&&setShowAutocomplete(true),keepCustomerSearchVisible())} onBlur={dockSearchEnabled?undefined:handleBlur} placeholder="이름 또는 전화번호" autoComplete="off" style={{flex:1,border:'none',outline:'none',background:'transparent',fontSize:16,color:T.ink,fontWeight:500,minWidth:0}}/>
+          <input ref={inputRef} readOnly={dockSearchEnabled} type="text" inputMode="search" enterKeyHint="search" autoCapitalize="off" value={draft.name} onChange={handleInputChange} onKeyDown={handleKeyDown} onFocus={()=>dockSearchEnabled?openSearchDock():(q&&setShowAutocomplete(true),keepCustomerSearchVisible())} onBlur={dockSearchEnabled?undefined:handleBlur} placeholder="이름 또는 전화번호" autoComplete="off" style={{flex:1,border:'none',outline:'none',background:'transparent',fontSize:16,color:T.ink,fontWeight:500,minWidth:0}}/>
           {draft.name&&<button type="button" onMouseDown={e=>e.preventDefault()} onClick={clearCustomerSearch} style={{width:22,height:22,borderRadius:'50%',border:'none',background:T.line,color:T.ink2,fontSize:11,fontWeight:700,display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>×</button>}
         </div>
-        {!dockSearchEnabled&&showAutocomplete&&matches.length>0&&<div style={{position:'absolute',top:'calc(100% + 6px)',left:0,right:0,background:'#fff',border:`1px solid ${T.line}`,borderRadius:14,boxShadow:'0 8px 22px rgba(0,0,0,.14)',zIndex:40,maxHeight:autocompleteMaxHeight,overflowY:'auto',overscrollBehaviorY:'contain',WebkitOverflowScrolling:'touch'}}>
-          {suggestionRows}
-        </div>}
       </div>
       {q?<div style={{borderRadius:14,overflow:'hidden',border:`1px solid ${T.line}`}}>
         {matches.length===0?<div style={{padding:16,fontSize:13,color:T.ink2,textAlign:'center'}}>일치하는 고객 없음</div>
         :matches.map((m,i)=>{const sel=draft.customer?.name===m.name;return <button key={m.id||m.name} onClick={()=>pickCustomer(m)} style={{display:'flex',alignItems:'center',gap:12,padding:'12px 14px',width:'100%',textAlign:'left',border:'none',background:sel?T.line2:T.surface,borderBottom:i<matches.length-1?`1px solid ${T.line2}`:'none',cursor:'pointer'}}>
           <div style={{width:36,height:36,borderRadius:'50%',background:colorPalette(m.color).fill,color:colorPalette(m.color).ink,display:'flex',alignItems:'center',justifyContent:'center',fontSize:14,fontWeight:800,flexShrink:0}}>{m.name?.[0]||'?'}</div>
-          <div style={{flex:1,minWidth:0}}><div style={{fontSize:15,fontWeight:700}}>{m.name}</div><div style={{fontSize:12,color:T.ink2,marginTop:1}}>{m.phone} · 방문 {m.visits}회</div></div>
+          <div style={{flex:1,minWidth:0}}><div style={{fontSize:15,fontWeight:700}}>{m.name}</div><div style={{fontSize:12,color:T.ink2,marginTop:1}}>{customerDisplayPhone(m.phone)||'연락처 없음'} · 방문 {m.visits}회</div></div>
           {m.visits>=5&&<Chip color="accent" size="xs">단골</Chip>}
           {sel&&<div style={{width:20,height:20,borderRadius:'50%',background:T.success,color:'#fff',display:'flex',alignItems:'center',justifyContent:'center',fontSize:11,fontWeight:800}}>✓</div>}
         </button>;})}
@@ -4590,8 +4605,8 @@ function CustomerScreen({supaCustomers,supaHistory,onRefresh,canEdit=true}){
       const rowDeleted=isCustomerDeleted(c);
       return{
         ...c,
-        name:c.name||meta?.name,
-        phone:c.phone||meta?.phone,
+        name:meta?.name||c.name,
+        phone:customerDisplayPhone(meta?.phone)||customerDisplayPhone(c.phone),
         memo:meta?.memo??customerMemoText(c),
         customerNo:customerNumber(c),
         _metaRow:meta?.row||null,
@@ -7120,6 +7135,17 @@ function AdminApp({session,onSignOut,onSessionUpdate}){
     return()=>clearInterval(id);
   },[loadSupaCustomers]);
 
+  const adminCustomerMetaById=useMemo(()=>{
+    const map=new Map();
+    [...(supaHistory||[])]
+      .filter(b=>b.service_detail===CUSTOMER_META_SERVICE&&b.customer_id)
+      .sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')))
+      .forEach(row=>{
+        if(!map.has(row.customer_id))map.set(row.customer_id,parseCustomerMeta(row));
+      });
+    return map;
+  },[supaHistory]);
+
   const adminCustomers=useMemo(()=>{
     const statsByCustomer=new Map();
     (supaHistory||[]).forEach(b=>{
@@ -7135,18 +7161,22 @@ function AdminApp({session,onSignOut,onSessionUpdate}){
     });
     if((supaCustomers||[]).length){
       return supaCustomers.map(c=>{
+        const meta=adminCustomerMetaById.get(c.id);
         const stats=statsByCustomer.get(c.id)||{visits:0,last:''};
         return{
           ...c,
-          phone:c.phone||'',
-          color:bookingCustomerColor({customer_id:c.id,customers:c}),
+          name:meta?.name||c.name||'',
+          phone:customerDisplayPhone(meta?.phone)||customerDisplayPhone(c.phone),
+          memo:meta?.memo??customerMemoText(c),
+          _deleted:!!(meta?.deleted||isCustomerDeleted(c)),
+          color:bookingCustomerColor({customer_id:c.id,customers:{...c,name:meta?.name||c.name}}),
           visits:stats.visits,
           last:stats.last
         };
-      });
+      }).filter(c=>!c._deleted);
     }
     return customers;
-  },[supaCustomers,supaHistory,customers]);
+  },[supaCustomers,supaHistory,customers,adminCustomerMetaById]);
 
   const ensureDraftCustomer=useCallback(async(currentDraft,custName)=>{
     const selected=currentDraft?.customer||{};
@@ -7927,7 +7957,7 @@ function AdminApp({session,onSignOut,onSessionUpdate}){
     />}
     {tab==='today'&&<>
       {simpleView?<SimpleScheduleView selectedDate={selectedDate} staff={visibleStaff} blocks={todayBlocks} onClose={()=>setSimpleView(false)}/>:<>
-        <Header selectedDate={selectedDate} setSelectedDate={setSelectedDate} blockCount={todayBlocks.length} staffCount={visibleStaff.length} loadingBkg={loadingBkg} supaBookings={visibleSupaBookings} staff={visibleStaff} supaCustomers={supaCustomers} setDraft={setDraft} setEditingId={setEditingId} setFlow={setFlow} onCalendarImport={importCalendarFile} onOpenBooking={openBookingFromMini} canEdit={canEdit} staffFilterId={null} staffDayOffs={selectedDateDayOffs} scheduleNotice={selectedScheduleNotice} staffDayOffByDate={staffDayOffByDate} scheduleNoticeByDate={scheduleNoticeByDate} onSaveScheduleNotice={saveScheduleNotice} onSimpleView={()=>setSimpleView(true)}/>
+        <Header selectedDate={selectedDate} setSelectedDate={setSelectedDate} blockCount={todayBlocks.length} staffCount={visibleStaff.length} loadingBkg={loadingBkg} supaBookings={visibleSupaBookings} staff={visibleStaff} supaCustomers={adminCustomers} setDraft={setDraft} setEditingId={setEditingId} setFlow={setFlow} onCalendarImport={importCalendarFile} onOpenBooking={openBookingFromMini} canEdit={canEdit} staffFilterId={null} staffDayOffs={selectedDateDayOffs} scheduleNotice={selectedScheduleNotice} staffDayOffByDate={staffDayOffByDate} scheduleNoticeByDate={scheduleNoticeByDate} onSaveScheduleNotice={saveScheduleNotice} onSimpleView={()=>setSimpleView(true)}/>
         <div style={{flex:1,minHeight:0,display:'flex',flexDirection:'column',overflow:'hidden',position:'relative'}}>
           <Timeline staff={visibleStaff} blocks={todayBlocks} highlightId={highlightId}
             onBlockTap={b=>{if(!flow)setSelectedBlock(b);}}
